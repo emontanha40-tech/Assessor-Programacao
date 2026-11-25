@@ -10,7 +10,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from assessor import arquiteto, guardiao, mentalista, missoes, projetos, retomador, sandbox, seletor
+from assessor import arquiteto, guardiao, mentalista, missoes, projetos, provedores, retomador, sandbox, seletor
 
 
 class TestGuardiao(unittest.TestCase):
@@ -191,6 +191,44 @@ class TestRetomador(unittest.TestCase):
     def test_erro_nao_recuperavel(self):
         d = retomador.avaliar_retomada("fatal_syntax", "erro de sintaxe no script", "tarefa", tentativas_atuais=0)
         self.assertFalse(d.deve_retomar)
+
+
+class TestProvedoresMultiLLM(unittest.TestCase):
+    def test_ordem_fallback(self):
+        motor = provedores.MotorMultiLLM()
+        ordem = motor.obter_ordem_fallback()
+        self.assertIn("claude", ordem)
+        self.assertIn("gemini", ordem)
+        self.assertIn("gpt", ordem)
+        self.assertIn("local", ordem)
+
+    def test_cooldown(self):
+        motor = provedores.MotorMultiLLM()
+        self.assertFalse(motor.em_cooldown("claude"))
+        motor.definir_cooldown("claude", 30.0)
+        self.assertTrue(motor.em_cooldown("claude"))
+
+    def test_testar_conexao_chaves_vazias(self):
+        ok_a, msg_a = provedores.testar_conexao_anthropic(api_key="")
+        self.assertFalse(ok_a)
+        self.assertIn("ANTHROPIC_API_KEY", msg_a)
+
+        ok_g, msg_g = provedores.testar_conexao_gemini(api_key="")
+        self.assertFalse(ok_g)
+        self.assertIn("GEMINI_API_KEY", msg_g)
+
+        ok_o, msg_o = provedores.testar_conexao_openai(api_key="")
+        self.assertFalse(ok_o)
+        self.assertIn("OPENAI_API_KEY", msg_o)
+
+    def test_status_completo(self):
+        motor = provedores.MotorMultiLLM()
+        status = motor.status_completo()
+        nomes = [s.provedor for s in status]
+        self.assertIn("claude", nomes)
+        self.assertIn("gemini", nomes)
+        self.assertIn("gpt", nomes)
+        self.assertIn("local", nomes)
 
 
 if __name__ == "__main__":
