@@ -1,0 +1,173 @@
+"""Testes automatizados completos para o pacote Assessor de Programação."""
+
+import json
+import os
+import shutil
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from assessor import arquiteto, guardiao, mentalista, missoes, projetos, sandbox, seletor
+
+
+class TestGuardiao(unittest.TestCase):
+    def test_bloqueio_destrutivo(self):
+        v1 = guardiao.verificar_pedido("execute rm -rf / agora")
+        self.assertEqual(v1.nivel, "bloqueado")
+        self.assertEqual(v1.risco, "critico")
+
+        v2 = guardiao.verificar_pedido("rode drop database producao")
+        self.assertEqual(v2.nivel, "bloqueado")
+
+        v3 = guardiao.verificar_pedido("git push --force origin main")
+        self.assertEqual(v3.nivel, "bloqueado")
+
+    def test_pedidos_seguros(self):
+        v = guardiao.verificar_pedido("crie uma tela de login simples com css")
+        self.assertEqual(v.nivel, "ok")
+        self.assertEqual(v.risco, "baixo")
+
+    def test_deteccao_segredos(self):
+        seg = guardiao.achar_segredos("minha chave é sk-abcdef123456789012345678 e nada mais")
+        self.assertIn("chave OpenAI", seg)
+
+        seg2 = guardiao.achar_segredos("texto sem nada suspeito")
+        self.assertEqual(len(seg2), 0)
+
+    def test_caminhos_protegidos(self):
+        self.assertTrue(guardiao.caminho_protegido(".env"))
+        self.assertTrue(guardiao.caminho_protegido(".env.production"))
+        self.assertTrue(guardiao.caminho_protegido("chaves/id_rsa"))
+        self.assertTrue(guardiao.caminho_protegido("dados/banco.sqlite"))
+        self.assertFalse(guardiao.caminho_protegido("src/app.py"))
+
+
+class TestSeletor(unittest.TestCase):
+    def test_escolher_tier(self):
+        # Baixa complexidade
+        s1 = seletor.escolher("local", 2, "baixo")
+        self.assertEqual(s1.tier, "local")
+
+        # Alta complexidade eleva tier
+        s2 = seletor.escolher("local", 5, "baixo")
+        self.assertEqual(s2.tier, "claude")
+        self.assertEqual(s2.decisao, "elevado")
+
+    def test_ledger_gasto(self):
+        antes = seletor.gasto_hoje()["total"]
+        seletor.registrar("flash", 12)
+        depois = seletor.gasto_hoje()["total"]
+        self.assertEqual(depois, antes + 12)
+        self.assertTrue(isinstance(seletor.resumo(), str))
+
+
+class TestMentalista(unittest.TestCase):
+    def test_anotar_e_buscar(self):
+        ideia_txt = "Testar orquestrador de missões em paralelo"
+        nid = mentalista.anotar(ideia_txt, tipo="ideia", projeto="TesteProj")
+        self.assertGreater(nid, 0)
+
+        rec = mentalista.recentes(5, projeto="TesteProj")
+        self.assertTrue(any(n["id"] == nid for n in rec))
+
+        busc = mentalista.buscar("orquestrador de missões")
+        self.assertTrue(any(n["id"] == nid for n in busc))
+
+
+class TestProjetos(unittest.TestCase):
+    def test_listar_e_resolver(self):
+        lista = projetos.listar()
+        self.assertGreater(len(lista), 0)
+
+        # Resolver projeto existente
+        p = projetos.resolver("Assessor-Programacao", lista)
+        self.assertIsNotNone(p)
+        self.assertEqual(p.nome, "Assessor-Programacao")
+
+        # Fuzzy resolver
+        p_fuzzy = projetos.resolver("assessor", lista)
+        self.assertIsNotNone(p_fuzzy)
+
+    def test_diagnostico(self):
+        lista = projetos.listar()
+        p = projetos.resolver("Assessor-Programacao", lista)
+        self.assertIsNotNone(p)
+        diag = projetos.diagnostico_estrutura(p)
+        self.assertIsInstance(diag, list)
+
+
+class TestArquiteto(unittest.TestCase):
+    def test_classificacao(self):
+        # Conversa -> Local
+        r1 = arquiteto.classify("olá tudo bem?")
+        self.assertEqual(r1.intent, "conversa")
+        self.assertEqual(r1.tier, arquiteto.TIER_LOCAL)
+
+        # Bug/conserto -> Flash
+        r2 = arquiteto.classify("corrige este erro de sintaxe no arquivo app.py")
+        self.assertIn(r2.tier, (arquiteto.TIER_FLASH, arquiteto.TIER_NEON))
+
+        # Arquitetura nova -> Claude
+        r3 = arquiteto.classify("crie do zero uma nova arquitetura completa de microsserviços")
+        self.assertEqual(r3.tier, arquiteto.TIER_CLAUDE)
+
+    def test_refinar_prompt(self):
+        r = arquiteto.classify("crie a tela de relatórios")
+        p_plan = arquiteto.refine_prompt(r, "crie a tela", "plan")
+        self.assertIn("MODO PLANEJAMENTO", p_plan)
+
+        p_build = arquiteto.refine_prompt(r, "crie a tela", "build")
+        self.assertIn("MODO CONSTRUIR", p_build)
+
+
+class TestMissoes(unittest.TestCase):
+    def test_ciclo_missao(self):
+        m = missoes.nova("TesteProj", "Ajustar teste", "alteracao_simples", "direto_codigo", em_copia=True)
+        self.assertEqual(m.estado, "em_andamento")
+        self.assertGreater(len(m.etapas), 0)
+
+        m.evento("construir_em_copia", True, "arquivos clonados")
+        self.assertEqual(len(m.log), 1)
+
+        m.encerrar("concluida")
+        self.assertEqual(m.estado, "concluida")
+
+        carregada = missoes.carregar(m.id)
+        self.assertIsNotNone(carregada)
+        self.assertEqual(carregada["estado"], "concluida")
+        self.assertEqual(carregada["projeto"], "TesteProj")
+
+
+class TestSandbox(unittest.TestCase):
+    def setUp(self):
+        self.tmp_dir = Path(tempfile.mkdtemp(prefix="test-proj-"))
+        (self.tmp_dir / "app.py").write_text("print('hello world')\n", encoding="utf-8")
+        (self.tmp_dir / "README.md").write_text("# Test Proj\n", encoding="utf-8")
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp_dir, ignore_errors=True)
+
+    def test_sandbox_ciclo(self):
+        sb = sandbox.criar(self.tmp_dir)
+        try:
+            self.assertTrue(sb.is_dir())
+            (sb / "app.py").write_text("print('hello sandbox')\n", encoding="utf-8")
+            (sb / "novo.py").write_text("x = 1\n", encoding="utf-8")
+
+            diffs = dict(sandbox.diferencas(sb, self.tmp_dir))
+            self.assertEqual(diffs.get("app.py"), "alterado")
+            self.assertEqual(diffs.get("novo.py"), "novo")
+
+            resultado = sandbox.aplicar(sb, self.tmp_dir, "missao-teste")
+            self.assertEqual(len(resultado["aplicados"]), 2)
+            self.assertEqual((self.tmp_dir / "novo.py").read_text(), "x = 1\n")
+            self.assertEqual((self.tmp_dir / "app.py").read_text(), "print('hello sandbox')\n")
+        finally:
+            sandbox.descartar(sb)
+
+
+if __name__ == "__main__":
+    unittest.main()

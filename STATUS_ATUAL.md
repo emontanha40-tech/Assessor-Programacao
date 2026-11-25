@@ -1,0 +1,32 @@
+# STATUS_ATUAL — Assessor de Programação
+
+## 1. Concluído
+- Arquitetura central do **Assessor de Programação** construída como pacote independente em `Assessor-Programacao/`.
+- **Arquiteto Matrix** (`assessor/arquiteto.py`): classificação determinística de intenção, divisão em etapas (`plano`, `construir`, `plano+construir`), refinamento dinâmico de prompts com custo zero.
+- **AI Selector** (`assessor/seletor.py`): seleção da camada de menor custo (local/flash/neon/claude), controle de orçamento diário (800 créditos) com ledger de gastos em `dados/custos.json`.
+- **Guardião Matrix v2** (`assessor/guardiao.py`): bloqueio preventivo de comandos destrutivos (`rm -rf`, `drop database`, `git push --force`), detecção de segredos e proteção de credenciais.
+- **Mentalista** (`assessor/mentalista.py`): memória compartilhada entre projetos com SQLite (`dados/mentalista.db`).
+- **Orquestrador de Missões** (`assessor/missoes.py`): criação, acompanhamento e histórico de missões em `dados/missoes/`.
+- **Sandbox Real** (`assessor/sandbox.py`): clonagem isolada em diretório temporário, execução de suíte de testes, cálculo de diff e aplicação atômica com backup em `dados/backups/`.
+- **Índice Multi-Projetos** (`assessor/projetos.py`): mapeamento de pastas do workspace, repositórios Git e projetos do VS Code.
+- **Integração no Telegram Bot** (`/srv/antigravity-telegram-bot/bot.py`):
+  - Roteador-Arquiteto ativo por padrão.
+  - Novos comandos expostos: `/projeto [nome]`, `/custo`, `/ideia <texto>`, `/ideias`.
+  - Cascata com economia de cota e isolamento seguro do cofre GPT.
+- Suíte de testes automatizados (`tests/test_assessor.py`) cobrindo 13 cenários de ponta a ponta com 100% de sucesso.
+
+## 2. O que falta fazer
+- Monitorar o consumo de cota nas primeiras missões reais via Telegram.
+- Adicionar testes de integração ponta a ponta via webhook quando novos endpoints forem criados.
+
+## 3. Arquivos Principais Envolvidos
+- `Assessor-Programacao/assessor/arquiteto.py`
+- `Assessor-Programacao/assessor/seletor.py`
+- `Assessor-Programacao/assessor/guardiao.py`
+- `Assessor-Programacao/assessor/sandbox.py`
+- `Assessor-Programacao/assessor/projetos.py`
+- `Assessor-Programacao/assessor/mentalista.py`
+- `Assessor-Programacao/assessor/missoes.py`
+- `Assessor-Programacao/tests/test_assessor.py`
+- `/srv/antigravity-telegram-bot/bot.py`
+- `/srv/antigravity-telegram-bot/router.py`
