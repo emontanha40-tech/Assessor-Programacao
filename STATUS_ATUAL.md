@@ -18,8 +18,9 @@
 - Suíte de testes automatizados (`tests/test_assessor.py`) cobrindo 21 cenários de ponta a ponta com 100% de sucesso.
 
 ## 2. O que falta fazer
-- Monitorar o consumo de cota nas primeiras missões reais via Telegram.
-- Adicionar testes de integração ponta a ponta via webhook quando novos endpoints forem criados.
+- Instalar Node.js LTS e os 3 CLIs oficiais via OAuth (**Claude Code**, **OpenAI Codex** e **Gemini CLI**) para operar 100% nas assinaturas mensais Pro do usuário sem gastar API paga (aguardando comando "executar" do usuário).
+- Ajustar `arquiteto.py` para não classificar autorizações diretas contendo a palavra "planos" como modo planejamento.
+- Monitorar o consumo de cota e validar `/status_ia` no Telegram.
 
 ## 3. Arquivos Principais Envolvidos
 - `Assessor-Programacao/assessor/arquiteto.py`
