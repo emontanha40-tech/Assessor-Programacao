@@ -9,11 +9,12 @@
 - **Orquestrador de Missões** (`assessor/missoes.py`): criação, acompanhamento e histórico de missões em `dados/missoes/`.
 - **Sandbox Real** (`assessor/sandbox.py`): clonagem isolada em diretório temporário, execução de suíte de testes, cálculo de diff e aplicação atômica com backup em `dados/backups/`.
 - **Índice Multi-Projetos** (`assessor/projetos.py`): mapeamento de pastas do workspace, repositórios Git e projetos do VS Code.
+- **Auto-Retomador** (`assessor/retomador.py` e `agentes/auto-retomador/`): watchdog de continuidade que detecta timeouts e reinícios transitórios, reenviando 'continuar' automaticamente sem parar a missão do usuário (até 3 tentativas com chaveamento de modelo se necessário).
 - **Integração no Telegram Bot** (`/srv/antigravity-telegram-bot/bot.py`):
   - Roteador-Arquiteto ativo por padrão.
   - Novos comandos expostos: `/projeto [nome]`, `/custo`, `/ideia <texto>`, `/ideias`.
-  - Cascata com economia de cota e isolamento seguro do cofre GPT.
-- Suíte de testes automatizados (`tests/test_assessor.py`) cobrindo 13 cenários de ponta a ponta com 100% de sucesso.
+  - Cascata com economia de cota, isolamento seguro do cofre GPT e Auto-Retomador integrado.
+- Suíte de testes automatizados (`tests/test_assessor.py`) cobrindo 17 cenários de ponta a ponta com 100% de sucesso.
 
 ## 2. O que falta fazer
 - Monitorar o consumo de cota nas primeiras missões reais via Telegram.

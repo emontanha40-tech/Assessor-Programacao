@@ -10,7 +10,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from assessor import arquiteto, guardiao, mentalista, missoes, projetos, sandbox, seletor
+from assessor import arquiteto, guardiao, mentalista, missoes, projetos, retomador, sandbox, seletor
 
 
 class TestGuardiao(unittest.TestCase):
@@ -167,6 +167,30 @@ class TestSandbox(unittest.TestCase):
             self.assertEqual((self.tmp_dir / "app.py").read_text(), "print('hello sandbox')\n")
         finally:
             sandbox.descartar(sb)
+
+
+class TestRetomador(unittest.TestCase):
+    def test_retomada_timeout(self):
+        d = retomador.avaliar_retomada("timeout", "tempo limite excedido", "criar app de tarefas", tentativas_atuais=0)
+        self.assertTrue(d.deve_retomar)
+        self.assertEqual(d.tentativa, 1)
+        self.assertIn("[AUTO-RETOMADA] Continuar", d.prompt_retomada)
+        self.assertFalse(d.trocar_modelo)
+
+    def test_retomada_interrupt(self):
+        d = retomador.avaliar_retomada("interrupt", "interrompida por reinício", "criar app de tarefas", tentativas_atuais=1)
+        self.assertTrue(d.deve_retomar)
+        self.assertEqual(d.tentativa, 2)
+        self.assertTrue(d.trocar_modelo)
+
+    def test_limite_maximo(self):
+        d = retomador.avaliar_retomada("timeout", "tempo limite", "tarefa", tentativas_atuais=3, max_tentativas=3)
+        self.assertFalse(d.deve_retomar)
+        self.assertIn("limite", d.motivo)
+
+    def test_erro_nao_recuperavel(self):
+        d = retomador.avaliar_retomada("fatal_syntax", "erro de sintaxe no script", "tarefa", tentativas_atuais=0)
+        self.assertFalse(d.deve_retomar)
 
 
 if __name__ == "__main__":

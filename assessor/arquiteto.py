@@ -183,4 +183,5 @@ AGENTES_INVENTARIO = (
     ("Mentalista", "ativo", "memória de ideias e decisões de todos os projetos", "assessor/mentalista.py"),
     ("Sandbox", "ativo", "cópia isolada real para testar antes de aplicar", "assessor/sandbox.py"),
     ("Índice de Projetos", "ativo", "pastas, Git e VS Code em um só mapa", "assessor/projetos.py"),
+    ("Auto-Retomador", "ativo", "monitora timeouts/reinícios e envia continuar automaticamente", "assessor/retomador.py"),
 )
