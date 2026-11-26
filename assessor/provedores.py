@@ -324,20 +324,33 @@ def chamar_cli_oauth(provedor: str, prompt: str, timeout: int = 180) -> Resultad
     if not binario:
         return ResultadoLLM(False, "", provedor, "cli_oauth", erro_tipo="not_installed", erro_detalhe=f"{spec['nome']} não instalado")
 
+    env_exec = os.environ.copy()
     if provedor == "claude":
+        # Remove a chave de API direta para forçar o uso da assinatura Pro via login OAuth do claude.ai
+        env_exec.pop("ANTHROPIC_API_KEY", None)
         cmd = [binario, "-p", prompt]
     elif provedor == "gpt":
-        cmd = [binario, "exec", prompt]
+        cmd = [binario, "exec", "--skip-git-repo-check", prompt]
     else:
-        cmd = [binario, "-p", prompt]
+        env_exec["GEMINI_CLI_TRUST_WORKSPACE"] = "true"
+        cmd = [binario, "--skip-trust", "-p", prompt]
 
     t0 = time.time()
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, env=env_exec)
         dt = round(time.time() - t0, 2)
         saida = (proc.stdout or "").strip()
         erro = (proc.stderr or "").strip()
         if proc.returncode == 0 and saida:
+            if provedor == "gpt" and "--------" in saida:
+                partes = saida.split("--------")
+                texto_final = partes[-1].strip()
+                # Remove tokens used footer se houver
+                if "tokens used" in texto_final:
+                    texto_final = texto_final.split("tokens used")[0].strip()
+                if texto_final.startswith("codex\n"):
+                    texto_final = texto_final[6:].strip()
+                saida = texto_final or saida
             return ResultadoLLM(True, saida, provedor, f"{spec['bin']}-oauth", latencia_s=dt)
         low_err = (erro or saida).lower()
         if any(k in low_err for k in ("login", "auth", "unauthenticated", "sign in", "credential")):
