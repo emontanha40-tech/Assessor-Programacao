@@ -32,6 +32,28 @@ SEGREDOS = (
     (r"\b\d{8,10}:[A-Za-z0-9_\-]{35}\b", "token de bot Telegram"),
 )
 PROTEGIDOS = (".env", ".pem", ".key", "id_rsa", "id_ed25519", ".db", ".sqlite", "credentials")
+MD_PERMITIDOS_RAIZ = frozenset({
+    "README.md", "MAPA.md", "STATUS_ATUAL.md", "CLAUDE.md", "GEMINI.md", "AGENTS.md",
+    "CHANGELOG.md", "LICENSE.md", "STATUS.md",
+})
+
+
+def auditar_estrutura_projeto(projeto: str | Path) -> Veredito:
+    """Valida higiene da raiz (0 tokens): exige MAPA.md/STATUS_ATUAL.md e bloqueia .md soltos na raiz."""
+    raiz = Path(projeto)
+    if not raiz.is_dir():
+        return Veredito("aviso", [f"projeto inexistente: {raiz}"])
+    avisos: list[str] = []
+    for obrigatorio in ("MAPA.md", "STATUS_ATUAL.md"):
+        if not (raiz / obrigatorio).exists():
+            avisos.append(f"falta {obrigatorio} na raiz")
+    extras = sorted(
+        p.name for p in raiz.iterdir()
+        if p.is_file() and not p.name.startswith(".") and p.suffix.lower() == ".md" and p.name not in MD_PERMITIDOS_RAIZ
+    )
+    if extras:
+        avisos.append(f".md soltos na raiz (mover para docs/): {', '.join(extras)}")
+    return Veredito("aviso" if avisos else "ok", avisos)
 
 
 @dataclass
