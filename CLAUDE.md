@@ -1,4 +1,7 @@
-# Contexto — Assessor-Programacao
+# Assessor de Programação — Connect Soluções Tecnológicas
 
-Antes de agir, leia apenas `MAPA.md` e `STATUS_ATUAL.md` (e `AGENTS.md` se existir nesta pasta).
-Mantenha o foco estrito nesta pasta; só acesse outros projetos se solicitado.
+Leia sempre ao iniciar:
+1. `docs/REGRAS_ENGENHEIRO.md` (fonte única de verdade com todas as regras de engenharia, modo construir, sandbox, higiene e auditoria).
+2. `MAPA.md` e `STATUS_ATUAL.md` (se existirem na pasta do projeto ativo).
+
+Mantenha-se rigorosamente na pasta do projeto em foco e aplique 100% das regras de `docs/REGRAS_ENGENHEIRO.md`.
