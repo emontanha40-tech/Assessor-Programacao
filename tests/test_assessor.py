@@ -6,6 +6,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -51,10 +52,11 @@ class TestSeletor(unittest.TestCase):
         s1 = seletor.escolher("local", 2, "baixo")
         self.assertEqual(s1.tier, "local")
 
-        # Alta complexidade eleva tier
-        s2 = seletor.escolher("local", 5, "baixo")
-        self.assertEqual(s2.tier, "claude")
-        self.assertEqual(s2.decisao, "elevado")
+        # Alta complexidade eleva tier (garante saldo para o teste)
+        with patch.object(seletor, "restante", return_value=800):
+            s2 = seletor.escolher("local", 5, "baixo")
+            self.assertEqual(s2.tier, "claude")
+            self.assertEqual(s2.decisao, "elevado")
 
     def test_ledger_gasto(self):
         antes = seletor.gasto_hoje()["total"]

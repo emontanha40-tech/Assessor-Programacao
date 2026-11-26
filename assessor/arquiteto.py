@@ -26,7 +26,7 @@ _GREETINGS = (
 )
 _RESUME = ("continuar", "continue", "segue", "pode seguir", "prossiga", "retome", "retomar")
 _EXECUTE_HINTS = (
-    "executar", "executa", "pode executar", "executar agora", "rodar agora", "pode rodar",
+    "executar", "executa", "execute", "pode executar", "executar agora", "rodar agora", "pode rodar",
     "manda ver", "aprovado", "pode aplicar", "aplicar agora", "pode fazer", "faça agora",
 )
 _READ_HINTS = (
@@ -48,7 +48,7 @@ _PLAN_HINTS = (
 )
 _AUDIT_HINTS = ("audit", "revis", "verific", "valid", "diagnóstic", "diagnostic", "conferir", "checar")
 _BUILD_HINTS = (
-    "criar", "crie", "construir", "construa", "montar", "monte", "desenvolv", "implement",
+    "criar", "crie", "criação", "criacao", "construir", "construa", "montar", "monte", "desenvolv", "implement",
     "gerar", "gere", "refator", "integrar", "integre", "migrar", "migre", "protótipo", "prototipo",
 )
 _EDIT_HINTS = (
@@ -94,6 +94,9 @@ def classify(prompt: str, is_media: bool = False) -> Route:
 
     if is_media:
         return Route("imagem", TIER_FLASH, MODE_DIRECT, False, "análise de imagem precisa de modelo com visão", 2)
+
+    if low.startswith("/plan") or "[modo planejamento" in low:
+        return Route("planejamento", TIER_NEON, MODE_PLAN, False, "pedido explícito de planejamento", 3)
 
     if low.startswith("?"):
         return Route("consulta", TIER_LOCAL, MODE_DIRECT, False, "pergunta rápida com '?'", 1)

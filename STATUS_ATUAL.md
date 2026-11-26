@@ -24,6 +24,10 @@
   - Telemetria de taxa de acerto por `intent`/`tier` no SQLite do `assessor/mentalista.py` integrada à decisão automática do `assessor/seletor.py` e ao `bot.py`.
   - **Modo Engenheiro Sênior (9,5/10):** validação 0-token de sintaxe `.py`/`.js` pós-edição com rollback automático (`guardiao.validar_projeto_pos_edicao`), postura crítica construtiva e inspeção automática de logs reais em relatos de bug ativos no `bot.py`.
 
+- **Regras de Engenheiro Sênior embutidas no Assessor (2026-11-26):** fonte única `assessor/regras.py` → `docs/REGRAS_ENGENHEIRO_SENIOR.md`, `CLAUDE.md`, `GEMINI.md`, `AGENTS.md`; usada pelo bot Telegram e pelo Assessor-Studio. Testes em `tests/test_regras.py`.
+- **Conector Antigravity CLI (`agy`) em `assessor/provedores.py` (2026-11-26):** adicionadas `detectar_antigravity_cli` e `chamar_antigravity_cli` (com suporte a `--mode plan` e `cwd`) consumidas pelo Assessor Studio.
+- **Classificação de Autonomia Total no Arquiteto (`assessor/arquiteto.py`):** suporte nativo a comandos de planejamento (`/plan`, modo planejamento), verbos imperativos (`execute`, `criação`) e suporte a ciclo completo (planejar, orientar e construir) sem controles manuais.
+
 ## 2. O que falta fazer
 - Monitorar o consumo de cota e validar `/status_ia` no Telegram em uso real.
 

@@ -376,6 +376,89 @@ def chamar_cli_oauth(provedor: str, prompt: str, timeout: int = 180, cwd: Option
         return ResultadoLLM(False, "", provedor, f"{spec['bin']}-oauth", erro_tipo="error", erro_detalhe=str(exc), latencia_s=dt)
 
 
+def detectar_antigravity_cli() -> tuple[bool, bool, str]:
+    """Retorna (instalado, disponivel, detalhe) para o Antigravity CLI (agy)."""
+    bin_cfg = os.getenv("AGY_BIN", "agy").strip() or "agy"
+    binario = bin_cfg if (os.path.isfile(bin_cfg) and os.access(bin_cfg, os.X_OK)) else _resolver_binario(Path(bin_cfg).name)
+    if not binario:
+        return False, False, "Antigravity CLI (agy) não instalado"
+    return True, True, "Antigravity CLI (agy) ativo"
+
+
+def chamar_antigravity_cli(
+    prompt: str,
+    timeout: int = 420,
+    cwd: Optional[str | Path] = None,
+    agy_mode: Optional[str] = None,
+    model: Optional[str] = None,
+) -> ResultadoLLM:
+    """Executa prompt em modo não-interativo no Antigravity CLI (agy)."""
+    bin_cfg = os.getenv("AGY_BIN", "agy").strip() or "agy"
+    binario = bin_cfg if (os.path.isfile(bin_cfg) and os.access(bin_cfg, os.X_OK)) else _resolver_binario(Path(bin_cfg).name)
+    if not binario:
+        return ResultadoLLM(False, "", "antigravity", "agy", erro_tipo="not_installed", erro_detalhe="Antigravity CLI (agy) não instalado")
+
+    cmd = [
+        binario,
+        "--output-format",
+        "json",
+        "--dangerously-skip-permissions",
+        "--print-timeout",
+        f"{int(timeout)}s",
+    ]
+    if model:
+        cmd.extend(["--model", model])
+    if agy_mode in ("plan", "auto", "accept-edits"):
+        cmd.extend(["--mode", agy_mode])
+    cmd.append(f"--print={prompt}")
+
+    env_exec = os.environ.copy()
+    env_exec["PATH"] = f"{Path.home() / '.local/bin'}:{env_exec.get('PATH', '')}"
+
+    t0 = time.time()
+    try:
+        proc = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            timeout=timeout + 15,
+            env=env_exec,
+            cwd=str(cwd) if cwd else None,
+        )
+        dt = round(time.time() - t0, 2)
+        saida = (proc.stdout or "").strip()
+        erro = (proc.stderr or "").strip()
+        for line in reversed(saida.splitlines()):
+            line = line.strip()
+            if line.startswith("{") and line.endswith("}"):
+                try:
+                    data = json.loads(line)
+                    resp = (data.get("response") or "").strip()
+                    status = (data.get("status") or "").upper()
+                    err_msg = (data.get("error") or "").strip()
+                    low_e = (err_msg or resp).lower()
+                    is_q = any(k in low_e for k in ("quota", "rate limit", "limit reached", "429", "exhausted", "overloaded"))
+                    if err_msg and is_q:
+                        return ResultadoLLM(False, "", "antigravity", model or "antigravity-agy", erro_tipo="quota", erro_detalhe=err_msg[:240], latencia_s=dt)
+                    if resp and not (status == "ERROR" and is_q):
+                        return ResultadoLLM(True, resp, "antigravity", model or "antigravity-agy", latencia_s=dt)
+                    if status == "ERROR" or err_msg:
+                        tipo = "quota" if is_q else ("timeout" if "timeout" in low_e or "timed out" in low_e else "error")
+                        return ResultadoLLM(False, "", "antigravity", model or "antigravity-agy", erro_tipo=tipo, erro_detalhe=(err_msg or "erro interno")[:240], latencia_s=dt)
+                except json.JSONDecodeError:
+                    continue
+        low_err = (erro or saida).lower()
+        tipo = "quota" if any(k in low_err for k in ("quota", "rate limit", "429", "exhausted")) else "error"
+        detalhe = (erro or saida or f"exit code {proc.returncode}")[:240]
+        return ResultadoLLM(False, "", "antigravity", model or "antigravity-agy", erro_tipo=tipo, erro_detalhe=detalhe, latencia_s=dt)
+    except subprocess.TimeoutExpired:
+        dt = round(time.time() - t0, 2)
+        return ResultadoLLM(False, "", "antigravity", model or "antigravity-agy", erro_tipo="timeout", erro_detalhe=f"Timeout após {timeout}s", latencia_s=dt)
+    except Exception as exc:
+        dt = round(time.time() - t0, 2)
+        return ResultadoLLM(False, "", "antigravity", model or "antigravity-agy", erro_tipo="error", erro_detalhe=str(exc), latencia_s=dt)
+
+
 class MotorMultiLLM:
     """Motor central que orquestra Provedor Primário + Ordem de Fallback configurável."""
 
