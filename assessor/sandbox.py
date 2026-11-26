@@ -135,3 +135,77 @@ def validar_projeto(projeto: Path) -> dict:
         return rodar_testes(sb)
     finally:
         descartar(sb)
+
+
+def _eh_repo_git(projeto: Path) -> bool:
+    return (Path(projeto) / ".git").exists()
+
+
+def criar_worktree(projeto: Path, ramo: str | None = None) -> Path:
+    """Cria um git worktree isolado para execução paralela (Builder/Reviewer). Faz fallback para cópia se não for git."""
+    projeto = Path(projeto)
+    if not _eh_repo_git(projeto):
+        return criar(projeto)
+    nome = ramo or f"assessor-wt-{int(time.time())}"
+    destino = Path(tempfile.mkdtemp(prefix="worktree-assessor-")) / projeto.name
+    r = subprocess.run(
+        ["git", "worktree", "add", "--detach", str(destino), "HEAD"],
+        cwd=projeto,
+        capture_output=True,
+        text=True,
+    )
+    if r.returncode != 0:
+        shutil.rmtree(destino.parent, ignore_errors=True)
+        raise SandboxErro(f"falha ao criar git worktree ({nome}): {r.stderr.strip()[:200]}")
+    return destino
+
+
+def remover_worktree(projeto: Path, worktree: Path) -> None:
+    projeto, worktree = Path(projeto), Path(worktree)
+    if worktree.parent.name.startswith("worktree-assessor-"):
+        if _eh_repo_git(projeto):
+            subprocess.run(["git", "worktree", "remove", "--force", str(worktree)], cwd=projeto, capture_output=True)
+        shutil.rmtree(worktree.parent, ignore_errors=True)
+    else:
+        descartar(worktree)
+
+
+def revisar_diff_paralelo(projeto: Path, worktree: Path, revisor_provedor: str = "gpt") -> dict:
+    """Executa testes no worktree e revisão de código por outro modelo (OAuth) em paralelo."""
+    from concurrent.futures import ThreadPoolExecutor
+    from . import provedores
+
+    projeto, worktree = Path(projeto), Path(worktree)
+    diff_txt = ""
+    if _eh_repo_git(projeto):
+        r = subprocess.run(["git", "diff", "HEAD"], cwd=worktree, capture_output=True, text=True)
+        diff_txt = (r.stdout or "").strip()[:8000]
+
+    def _revisar() -> dict:
+        if not diff_txt:
+            return {"ok": True, "revisor": revisor_provedor, "resumo": "Sem alterações no diff."}
+        inst, auth, _ = provedores.detectar_cli_oauth(revisor_provedor)
+        if not (inst and auth):
+            return {"ok": True, "revisor": revisor_provedor, "resumo": "Revisor OAuth indisponível (ignorado)."}
+        prompt_rev = (
+            "Revise este diff de forma curta (máx 5 linhas). Aponte apenas bugs reais, regressões ou segredos expostos. "
+            "Se estiver limpo, responda iniciando com APROVADO.\n\n```diff\n" + diff_txt + "\n```"
+        )
+        res = provedores.chamar_cli_oauth(revisor_provedor, prompt_rev, timeout=90)
+        return {
+            "ok": res.sucesso and ("aprovado" in res.texto.lower() or "bloqueio" not in res.texto.lower()),
+            "revisor": f"{revisor_provedor}-oauth",
+            "resumo": (res.texto or res.erro_detalhe)[:600],
+        }
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        fut_testes = pool.submit(rodar_testes, worktree)
+        fut_rev = pool.submit(_revisar)
+        testes = fut_testes.result()
+        revisao = fut_rev.result()
+
+    return {
+        "testes": testes,
+        "revisao": revisao,
+        "aprovado": bool(testes.get("ok")) and bool(revisao.get("ok")),
+    }

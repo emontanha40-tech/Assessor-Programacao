@@ -114,6 +114,15 @@ class TestArquiteto(unittest.TestCase):
         r3 = arquiteto.classify("crie do zero uma nova arquitetura completa de microsserviços")
         self.assertEqual(r3.tier, arquiteto.TIER_CLAUDE)
 
+        # Autorização direta mesmo com menção a "plano" no histórico colado -> construir (não planejamento)
+        r4 = arquiteto.classify("Resumo do plano anterior\nPode executar esses passos")
+        self.assertEqual(r4.intent, "construir")
+        self.assertEqual(r4.mode, arquiteto.MODE_DIRECT)
+
+        # Menção a "planos pro" não cai em planejamento
+        r5 = arquiteto.classify("instalar os CLIs dos planos pro agora")
+        self.assertNotEqual(r5.mode, arquiteto.MODE_PLAN)
+
     def test_refinar_prompt(self):
         r = arquiteto.classify("crie a tela de relatórios")
         p_plan = arquiteto.refine_prompt(r, "crie a tela", "plan")
@@ -229,6 +238,14 @@ class TestProvedoresMultiLLM(unittest.TestCase):
         self.assertIn("gemini", nomes)
         self.assertIn("gpt", nomes)
         self.assertIn("local", nomes)
+
+    def test_detectar_cli_oauth_estrutura(self):
+        for prov in ("claude", "gpt", "gemini"):
+            inst, auth, det = provedores.detectar_cli_oauth(prov)
+            self.assertIsInstance(inst, bool)
+            self.assertIsInstance(auth, bool)
+            self.assertIsInstance(det, str)
+            self.assertTrue(len(det) > 0)
 
 
 if __name__ == "__main__":

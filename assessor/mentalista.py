@@ -16,6 +16,11 @@ def _con() -> sqlite3.Connection:
         "CREATE TABLE IF NOT EXISTS notas (id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL NOT NULL, "
         "projeto TEXT NOT NULL DEFAULT '', tipo TEXT NOT NULL, texto TEXT NOT NULL)"
     )
+    c.execute(
+        "CREATE TABLE IF NOT EXISTS telemetria_ia (id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL NOT NULL, "
+        "intent TEXT NOT NULL, tier TEXT NOT NULL, modelo TEXT NOT NULL, sucesso INTEGER NOT NULL, "
+        "tentativas INTEGER NOT NULL DEFAULT 1, latencia_s REAL NOT NULL DEFAULT 0.0)"
+    )
     return c
 
 
@@ -42,3 +47,43 @@ def buscar(termo: str, n: int = 8) -> list[dict]:
         rows = c.execute("SELECT id, ts, projeto, tipo, texto FROM notas WHERE texto LIKE ? ORDER BY id DESC LIMIT ?",
                          (f"%{termo}%", n))
         return [dict(zip(("id", "ts", "projeto", "tipo", "texto"), r)) for r in rows]
+
+
+def registrar_execucao(
+    intent: str,
+    tier: str,
+    modelo: str,
+    sucesso: bool,
+    tentativas: int = 1,
+    latencia_s: float = 0.0,
+) -> int:
+    with _con() as c:
+        cur = c.execute(
+            "INSERT INTO telemetria_ia (ts, intent, tier, modelo, sucesso, tentativas, latencia_s) VALUES (?,?,?,?,?,?,?)",
+            (time.time(), intent or "geral", tier or "neon", modelo or "", 1 if sucesso else 0, max(1, int(tentativas)), float(latencia_s)),
+        )
+        return int(cur.lastrowid)
+
+
+def taxa_acerto(intent: str | None = None, limite_dias: int = 30) -> dict[str, dict]:
+    """Retorna estatísticas agregadas por tier: {tier: {total, sucessos, taxa, latencia_media}}."""
+    corte = time.time() - limite_dias * 86400
+    sql = "SELECT tier, COUNT(*), SUM(sucesso), AVG(latencia_s) FROM telemetria_ia WHERE ts >= ?"
+    args: list = [corte]
+    if intent:
+        sql += " AND intent = ?"
+        args.append(intent)
+    sql += " GROUP BY tier"
+    with _con() as c:
+        rows = c.execute(sql, args).fetchall()
+    out: dict[str, dict] = {}
+    for tier, total, suc, lat in rows:
+        tot = int(total or 0)
+        ok = int(suc or 0)
+        out[str(tier)] = {
+            "total": tot,
+            "sucessos": ok,
+            "taxa": round(ok / tot, 3) if tot else 0.0,
+            "latencia_media": round(float(lat or 0.0), 2),
+        }
+    return out

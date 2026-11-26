@@ -17,10 +17,14 @@
   - Cascata com economia de cota, isolamento seguro do cofre GPT e Auto-Retomador integrado.
 - Suíte de testes automatizados (`tests/test_assessor.py`) cobrindo 21 cenários de ponta a ponta com 100% de sucesso.
 
+- **Logins OAuth Pro concluídos (2026-11-26):** Claude Code CLI (`~/.claude/.credentials.json`), OpenAI Codex CLI (`~/.codex/auth.json`) e Gemini CLI (`~/.gemini/oauth_creds.json`) autenticados e validados via `detectar_cli_oauth`.
+- **Upgrades de Engenharia (2026-11-26):**
+  - Rota `cli_oauth` priorizada antes da cota Antigravity em `/srv/antigravity-telegram-bot/bot.py` (`ASSESSOR_OAUTH_FIRST=1`).
+  - Execução isolada com `git worktree` + revisão de diff paralela por outro modelo OAuth em `assessor/sandbox.py` (`criar_worktree`, `remover_worktree`, `revisar_diff_paralelo`).
+  - Telemetria de taxa de acerto por `intent`/`tier` no SQLite do `assessor/mentalista.py` integrada à decisão automática do `assessor/seletor.py` e ao `bot.py`.
+
 ## 2. O que falta fazer
-- Instalar Node.js LTS e os 3 CLIs oficiais via OAuth (**Claude Code**, **OpenAI Codex** e **Gemini CLI**) para operar 100% nas assinaturas mensais Pro do usuário sem gastar API paga (aguardando comando "executar" do usuário).
-- Ajustar `arquiteto.py` para não classificar autorizações diretas contendo a palavra "planos" como modo planejamento.
-- Monitorar o consumo de cota e validar `/status_ia` no Telegram.
+- Monitorar o consumo de cota e validar `/status_ia` no Telegram em uso real.
 
 ## 3. Arquivos Principais Envolvidos
 - `Assessor-Programacao/assessor/arquiteto.py`

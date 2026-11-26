@@ -64,8 +64,27 @@ def registrar(tier: str | None, estimativa: int) -> None:
     LEDGER.write_text(json.dumps(data, indent=2), encoding="utf-8")
 
 
-def escolher(tier_pedido: str | None, complexidade: int, risco: str = "baixo") -> Selecao:
-    """Valida o tier sugerido pelo roteador contra capacidade, risco e orçamento."""
+def _ajustar_por_historico(tier: str, intent: str | None) -> tuple[str, str | None]:
+    if not intent:
+        return tier, None
+    try:
+        from . import mentalista
+        stats = mentalista.taxa_acerto(intent=intent)
+    except Exception:
+        return tier, None
+    atual = stats.get(tier)
+    if not atual or atual["total"] < 3 or atual["taxa"] >= 0.6:
+        return tier, None
+    idx_atual = ORDEM.index(tier) if tier in ORDEM else 0
+    for cand in ORDEM[idx_atual + 1:]:
+        st = stats.get(cand)
+        if st and st["total"] >= 3 and st["taxa"] >= 0.8:
+            return cand, f"telemetria {intent}: {tier} ({int(atual['taxa']*100)}%) → {cand} ({int(st['taxa']*100)}%)"
+    return tier, None
+
+
+def escolher(tier_pedido: str | None, complexidade: int, risco: str = "baixo", intent: str | None = None) -> Selecao:
+    """Valida o tier sugerido pelo roteador contra capacidade, risco, telemetria e orçamento."""
     rest = restante()
     if tier_pedido is None:
         return Selecao(None, 0, "selecionado", "mantém modelo ativo", rest)
@@ -77,6 +96,10 @@ def escolher(tier_pedido: str | None, complexidade: int, risco: str = "baixo") -
     decisao = "selecionado"
     if ORDEM.index(tier) < ORDEM.index(minimo):
         tier, decisao, motivo = minimo, "elevado", f"complexidade {complexidade}/risco {risco} exige {minimo}"
+
+    tier_hist, motivo_hist = _ajustar_por_historico(tier, intent)
+    if motivo_hist:
+        tier, decisao, motivo = tier_hist, "elevado", motivo_hist
 
     est = TOOLS[tier]["rate"] * complexidade
     while est > rest and ORDEM.index(tier) > 1:  # nunca rebaixa automaticamente abaixo do flash

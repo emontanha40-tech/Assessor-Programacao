@@ -25,6 +25,10 @@ _GREETINGS = (
     "valeu", "ok", "certo", "beleza", "show", "entendi", "perfeito", "legal", "blz",
 )
 _RESUME = ("continuar", "continue", "segue", "pode seguir", "prossiga", "retome", "retomar")
+_EXECUTE_HINTS = (
+    "executar", "executa", "pode executar", "executar agora", "rodar agora", "pode rodar",
+    "manda ver", "aprovado", "pode aplicar", "aplicar agora", "pode fazer", "faça agora",
+)
 _READ_HINTS = (
     "listar", "lista de", "quais", "qual é", "qual o", "o que tem", "onde está", "onde fica",
     "mostrar", "mostre", "ver ", "status", "git status", "git log", "git diff", "git branch",
@@ -75,10 +79,18 @@ def _has(low: str, words: tuple[str, ...]) -> bool:
     return any(w in low for w in words)
 
 
+def _has_plan_intent(low: str) -> bool:
+    # Remove menções a planos de assinatura (ex.: "planos pro", "plano mensal") para evitar falso positivo
+    limpo = re.sub(r"\bplanos?\s+(pro|mensa(?:l|is)|anua(?:l|is)|assinatura)\b", "", low)
+    return _has(limpo, _PLAN_HINTS)
+
+
 def classify(prompt: str, is_media: bool = False) -> Route:
     p = (prompt or "").strip()
     low = p.lower()
     n = len(p)
+    linhas = [ln.strip().lower() for ln in p.splitlines() if ln.strip()]
+    ultima_linha = linhas[-1] if linhas else low
 
     if is_media:
         return Route("imagem", TIER_FLASH, MODE_DIRECT, False, "análise de imagem precisa de modelo com visão", 2)
@@ -86,21 +98,25 @@ def classify(prompt: str, is_media: bool = False) -> Route:
     if low.startswith("?"):
         return Route("consulta", TIER_LOCAL, MODE_DIRECT, False, "pergunta rápida com '?'", 1)
 
-    if low.rstrip("!. ") in _GREETINGS or (n <= 40 and _has(low, _GREETINGS) and not _has(low, _BUILD_HINTS + _EDIT_HINTS)):
+    if low.rstrip("!. ") in _GREETINGS or (n <= 40 and _has(low, _GREETINGS) and not _has(low, _BUILD_HINTS + _EDIT_HINTS + _EXECUTE_HINTS)):
         return Route("conversa", TIER_LOCAL, MODE_DIRECT, False, "conversa curta", 1)
 
     if n <= 60 and _has(low, _RESUME):
         return Route("retomada", None, MODE_DIRECT, False, "continua a tarefa no modelo atual", 2)
+
+    if _has(ultima_linha, _EXECUTE_HINTS) and "não execute" not in ultima_linha and "nao execute" not in ultima_linha:
+        tier_exec = TIER_FLASH if n <= 120 else TIER_CLAUDE
+        return Route("construir", tier_exec, MODE_DIRECT, True, "autorização direta para execução", 3)
 
     if _has(low, _MGMT_HINTS) and n <= 200:
         return Route("gestao", TIER_FLASH, MODE_DIRECT, False, "salvar/commit/limpar usa ferramentas, tarefa barata", 2)
 
     structured = n > 1500 or p.count("\n") > 25 or len(re.findall(r"(?m)^\s*(\d+[.)]|#{1,3}\s|[-•]\s)", p)) >= 8
     big = _has(low, _BIG_SCOPE)
-    build = _has(low, _BUILD_HINTS)
+    build = _has(low, _BUILD_HINTS) or _has(low, _EXECUTE_HINTS)
     edit = _has(low, _EDIT_HINTS)
     config = _has(low, _CONFIG_HINTS)
-    plan = _has(low, _PLAN_HINTS)
+    plan = _has_plan_intent(low)
     audit = _has(low, _AUDIT_HINTS)
 
     if structured and (build or big):

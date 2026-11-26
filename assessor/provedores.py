@@ -10,11 +10,33 @@ from __future__ import annotations
 import json
 import logging
 import os
+import shutil
+import subprocess
 import time
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Optional
 
 logger = logging.getLogger("assessor.provedores")
+
+# Mapa dos CLIs oficiais via OAuth (assinaturas Pro sem custo de API)
+CLI_OAUTH_SPEC = {
+    "claude": {
+        "bin": "claude",
+        "nome": "Claude Code CLI",
+        "auth_files": ("~/.claude/.credentials.json", "~/.claude.json"),
+    },
+    "gpt": {
+        "bin": "codex",
+        "nome": "OpenAI Codex CLI",
+        "auth_files": ("~/.codex/auth.json",),
+    },
+    "gemini": {
+        "bin": "gemini",
+        "nome": "Gemini CLI",
+        "auth_files": ("~/.gemini/oauth_creds.json", "~/.gemini/google_accounts.json"),
+    },
+}
 
 # Modelos padrão para chamadas diretas
 DEFAULT_MODELS = {
@@ -247,6 +269,93 @@ def chamar_openai_direto(prompt: str, api_key: str, modelo: Optional[str] = None
         return ResultadoLLM(False, "", "gpt", mod, erro_tipo="network", erro_detalhe=str(exc), latencia_s=dt)
 
 
+def _resolver_binario(nome_bin: str) -> Optional[str]:
+    caminho = shutil.which(nome_bin)
+    if caminho:
+        return caminho
+    extras = (
+        Path("/usr/local/bin") / nome_bin,
+        Path("/usr/bin") / nome_bin,
+        Path.home() / ".local/bin" / nome_bin,
+        Path.home() / ".npm-global/bin" / nome_bin,
+    )
+    for cand in extras:
+        if cand.is_file() and os.access(cand, os.X_OK):
+            return str(cand)
+    return None
+
+
+def _arquivo_tem_sessao_oauth(caminho: Path, provedor: str) -> bool:
+    if not caminho.is_file() or caminho.stat().st_size == 0:
+        return False
+    try:
+        dados = json.loads(caminho.read_text(encoding="utf-8"))
+    except Exception:
+        return False
+    if not isinstance(dados, dict) or not dados:
+        return False
+    if provedor == "claude" and caminho.name == ".claude.json":
+        return bool(dados.get("oauthAccount"))
+    if provedor == "gemini" and caminho.name == "google_accounts.json":
+        return bool(dados.get("active"))
+    return True
+
+
+def detectar_cli_oauth(provedor: str) -> tuple[bool, bool, str]:
+    """Retorna (instalado, autenticado, detalhe) para o CLI OAuth do provedor."""
+    spec = CLI_OAUTH_SPEC.get(provedor)
+    if not spec:
+        return False, False, "Provedor sem CLI OAuth configurado"
+    binario = _resolver_binario(spec["bin"])
+    if not binario:
+        return False, False, f"{spec['nome']} não instalado"
+    for arq in spec["auth_files"]:
+        if _arquivo_tem_sessao_oauth(Path(arq).expanduser(), provedor):
+            return True, True, f"{spec['nome']} autenticado via OAuth (assinatura Pro)"
+    return True, False, f"{spec['nome']} instalado — aguardando login OAuth"
+
+
+def chamar_cli_oauth(provedor: str, prompt: str, timeout: int = 180) -> ResultadoLLM:
+    """Executa prompt em modo não-interativo no CLI OAuth oficial do provedor."""
+    spec = CLI_OAUTH_SPEC.get(provedor)
+    if not spec:
+        return ResultadoLLM(False, "", provedor, "cli_oauth", erro_tipo="not_supported", erro_detalhe="Provedor sem CLI OAuth")
+    binario = _resolver_binario(spec["bin"])
+    if not binario:
+        return ResultadoLLM(False, "", provedor, "cli_oauth", erro_tipo="not_installed", erro_detalhe=f"{spec['nome']} não instalado")
+
+    if provedor == "claude":
+        cmd = [binario, "-p", prompt]
+    elif provedor == "gpt":
+        cmd = [binario, "exec", prompt]
+    else:
+        cmd = [binario, "-p", prompt]
+
+    t0 = time.time()
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        dt = round(time.time() - t0, 2)
+        saida = (proc.stdout or "").strip()
+        erro = (proc.stderr or "").strip()
+        if proc.returncode == 0 and saida:
+            return ResultadoLLM(True, saida, provedor, f"{spec['bin']}-oauth", latencia_s=dt)
+        low_err = (erro or saida).lower()
+        if any(k in low_err for k in ("login", "auth", "unauthenticated", "sign in", "credential")):
+            tipo = "auth"
+        elif any(k in low_err for k in ("quota", "rate limit", "limit reached", "429")):
+            tipo = "quota"
+        else:
+            tipo = "error"
+        detalhe = (erro or saida or f"exit code {proc.returncode}")[:240]
+        return ResultadoLLM(False, "", provedor, f"{spec['bin']}-oauth", erro_tipo=tipo, erro_detalhe=detalhe, latencia_s=dt)
+    except subprocess.TimeoutExpired:
+        dt = round(time.time() - t0, 2)
+        return ResultadoLLM(False, "", provedor, f"{spec['bin']}-oauth", erro_tipo="timeout", erro_detalhe=f"Timeout após {timeout}s", latencia_s=dt)
+    except Exception as exc:
+        dt = round(time.time() - t0, 2)
+        return ResultadoLLM(False, "", provedor, f"{spec['bin']}-oauth", erro_tipo="error", erro_detalhe=str(exc), latencia_s=dt)
+
+
 class MotorMultiLLM:
     """Motor central que orquestra Provedor Primário + Ordem de Fallback configurável."""
 
@@ -271,6 +380,37 @@ class MotorMultiLLM:
             ordem = [primary] + [p for p in todos if p != primary]
         return ordem
 
+    def executar_com_fallback(self, prompt: str, ordem: Optional[list[str]] = None) -> ResultadoLLM:
+        fila = ordem or self.obter_ordem_fallback()
+        ultimo = ResultadoLLM(False, "", "nenhum", "", erro_tipo="unavailable", erro_detalhe="Nenhum provedor disponível")
+        for prov in fila:
+            if self.em_cooldown(prov):
+                continue
+            if prov in CLI_OAUTH_SPEC:
+                inst, auth, _ = detectar_cli_oauth(prov)
+                if inst and auth:
+                    res = chamar_cli_oauth(prov, prompt)
+                    if res.sucesso:
+                        return res
+                    ultimo = res
+                    if res.erro_tipo == "quota":
+                        self.definir_cooldown(prov, 300.0)
+                    continue
+            if prov == "claude" and os.getenv("ANTHROPIC_API_KEY", "").strip():
+                res = chamar_anthropic_direto(prompt, os.getenv("ANTHROPIC_API_KEY", "").strip())
+            elif prov == "gemini" and os.getenv("GEMINI_API_KEY", "").strip():
+                res = chamar_gemini_direto(prompt, os.getenv("GEMINI_API_KEY", "").strip())
+            elif prov == "gpt" and os.getenv("OPENAI_API_KEY", "").strip():
+                res = chamar_openai_direto(prompt, os.getenv("OPENAI_API_KEY", "").strip())
+            else:
+                continue
+            if res.sucesso:
+                return res
+            ultimo = res
+            if res.erro_tipo == "quota":
+                self.definir_cooldown(prov, 300.0)
+        return ultimo
+
     def status_completo(self) -> list[StatusProvedor]:
         anthropic_key = os.getenv("ANTHROPIC_API_KEY", "").strip()
         gemini_key = os.getenv("GEMINI_API_KEY", "").strip()
@@ -278,24 +418,38 @@ class MotorMultiLLM:
 
         lista = []
         # Claude
-        ok_c, det_c = testar_conexao_anthropic(anthropic_key)
-        modo_c = "api_direta" if anthropic_key else "antigravity"
-        if not anthropic_key:
-            det_c = "Via Antigravity (claude-sonnet-5-5-medium); chave direta ANTHROPIC_API_KEY vazia"
-        lista.append(StatusProvedor("claude", True, modo_c, ok_c, det_c, DEFAULT_MODELS["claude"]))
+        inst_c, auth_c, det_cli_c = detectar_cli_oauth("claude")
+        if inst_c and auth_c:
+            lista.append(StatusProvedor("claude", True, "cli_oauth", True, det_cli_c, "claude-oauth"))
+        else:
+            ok_c, det_c = testar_conexao_anthropic(anthropic_key)
+            modo_c = "api_direta" if anthropic_key else ("cli_oauth_pendente" if inst_c else "antigravity")
+            if not anthropic_key:
+                det_c = f"{det_cli_c}; fallback via Antigravity" if inst_c else "Via Antigravity (claude-sonnet-5-5-medium); chave direta ANTHROPIC_API_KEY vazia"
+            lista.append(StatusProvedor("claude", True, modo_c, ok_c, det_c, DEFAULT_MODELS["claude"]))
 
         # Gemini
-        ok_g, det_g = testar_conexao_gemini(gemini_key)
-        modo_g = "api_direta" if gemini_key else "antigravity"
-        if not gemini_key:
-            det_g = "Via Antigravity (gemini-4-neon-medium / gemini-3.8-flash); GEMINI_API_KEY vazia"
-            ok_g = True
-        lista.append(StatusProvedor("gemini", True, modo_g, ok_g, det_g, DEFAULT_MODELS["gemini_agy"]))
+        inst_g, auth_g, det_cli_g = detectar_cli_oauth("gemini")
+        if inst_g and auth_g:
+            lista.append(StatusProvedor("gemini", True, "cli_oauth", True, det_cli_g, "gemini-oauth"))
+        else:
+            ok_g, det_g = testar_conexao_gemini(gemini_key)
+            modo_g = "api_direta" if gemini_key else ("cli_oauth_pendente" if inst_g else "antigravity")
+            if not gemini_key:
+                det_g = f"{det_cli_g}; ativo via Antigravity" if inst_g else "Via Antigravity (gemini-4-neon-medium / gemini-3.8-flash); GEMINI_API_KEY vazia"
+                ok_g = True
+            lista.append(StatusProvedor("gemini", True, modo_g, ok_g, det_g, DEFAULT_MODELS["gemini_agy"]))
 
         # GPT
-        ok_gpt, det_gpt = testar_conexao_openai(openai_key)
-        modo_gpt = "api_direta" if openai_key else "antigravity"
-        lista.append(StatusProvedor("gpt", True, modo_gpt, ok_gpt, det_gpt, DEFAULT_MODELS["gpt"]))
+        inst_o, auth_o, det_cli_o = detectar_cli_oauth("gpt")
+        if inst_o and auth_o:
+            lista.append(StatusProvedor("gpt", True, "cli_oauth", True, det_cli_o, "codex-oauth"))
+        else:
+            ok_gpt, det_gpt = testar_conexao_openai(openai_key)
+            modo_gpt = "api_direta" if openai_key else ("cli_oauth_pendente" if inst_o else "antigravity")
+            if not openai_key and inst_o:
+                det_gpt = det_cli_o
+            lista.append(StatusProvedor("gpt", True, modo_gpt, ok_gpt, det_gpt, DEFAULT_MODELS["gpt"]))
 
         # Ollama local
         ok_ol, det_ol = testar_conexao_ollama()
