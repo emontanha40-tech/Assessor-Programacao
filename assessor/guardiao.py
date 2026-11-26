@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import py_compile
 import re
+import shutil
+import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -54,6 +57,57 @@ def auditar_estrutura_projeto(projeto: str | Path) -> Veredito:
     if extras:
         avisos.append(f".md soltos na raiz (mover para docs/): {', '.join(extras)}")
     return Veredito("aviso" if avisos else "ok", avisos)
+
+
+def validar_projeto_pos_edicao(projeto: str | Path, auto_rollback: bool = False) -> dict:
+    """Valida sintaxe de arquivos .py/.js modificados no git (0 tokens) e opcionalmente faz rollback dos quebrados."""
+    raiz = Path(projeto)
+    if not (raiz / ".git").exists():
+        return {"ok": True, "checked": 0, "errors": [], "rolled_back": []}
+    proc = subprocess.run(
+        ["git", "-C", str(raiz), "status", "--porcelain"],
+        capture_output=True, text=True, timeout=10,
+    )
+    if proc.returncode != 0:
+        return {"ok": True, "checked": 0, "errors": [], "rolled_back": []}
+
+    modificados: list[Path] = []
+    for line in proc.stdout.splitlines():
+        if len(line) < 4:
+            continue
+        rel = line[3:].strip().split(" -> ")[-1].strip('"')
+        p = raiz / rel
+        if p.is_file() and p.suffix.lower() in {".py", ".js", ".mjs", ".cjs"}:
+            modificados.append(p)
+
+    errors: list[str] = []
+    quebrados: list[str] = []
+    has_node = shutil.which("node") is not None
+    for p in modificados:
+        rel = str(p.relative_to(raiz))
+        if p.suffix.lower() == ".py":
+            try:
+                py_compile.compile(str(p), doraise=True)
+            except py_compile.PyCompileError as exc:
+                errors.append(f"{rel}: {exc.msg}")
+                quebrados.append(rel)
+        elif has_node:
+            chk = subprocess.run(["node", "--check", str(p)], capture_output=True, text=True, timeout=10)
+            if chk.returncode != 0:
+                msg = (chk.stderr or chk.stdout or "erro de sintaxe JS").strip().splitlines()[0]
+                errors.append(f"{rel}: {msg}")
+                quebrados.append(rel)
+
+    rolled_back: list[str] = []
+    if quebrados and auto_rollback:
+        rb = subprocess.run(
+            ["git", "-C", str(raiz), "checkout", "--", *quebrados],
+            capture_output=True, text=True, timeout=10,
+        )
+        if rb.returncode == 0:
+            rolled_back = list(quebrados)
+
+    return {"ok": not errors, "checked": len(modificados), "errors": errors, "rolled_back": rolled_back}
 
 
 @dataclass

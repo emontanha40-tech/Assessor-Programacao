@@ -22,6 +22,7 @@
   - Rota `cli_oauth` priorizada antes da cota Antigravity em `/srv/antigravity-telegram-bot/bot.py` (`ASSESSOR_OAUTH_FIRST=1`).
   - Execução isolada com `git worktree` + revisão de diff paralela por outro modelo OAuth em `assessor/sandbox.py` (`criar_worktree`, `remover_worktree`, `revisar_diff_paralelo`).
   - Telemetria de taxa de acerto por `intent`/`tier` no SQLite do `assessor/mentalista.py` integrada à decisão automática do `assessor/seletor.py` e ao `bot.py`.
+  - **Modo Engenheiro Sênior (9,5/10):** validação 0-token de sintaxe `.py`/`.js` pós-edição com rollback automático (`guardiao.validar_projeto_pos_edicao`), postura crítica construtiva e inspeção automática de logs reais em relatos de bug ativos no `bot.py`.
 
 ## 2. O que falta fazer
 - Monitorar o consumo de cota e validar `/status_ia` no Telegram em uso real.

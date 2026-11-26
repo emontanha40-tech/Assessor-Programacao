@@ -1,3 +1,4 @@
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -26,6 +27,23 @@ class TestGuardiaoEstrutura(unittest.TestCase):
             self.assertIn("MAPA.md", texto)
             self.assertIn("STATUS_ATUAL.md", texto)
             self.assertIn("IDEIAS.md", texto)
+
+    def test_validar_pos_edicao_faz_rollback_de_py_quebrado(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp)
+            subprocess.run(["git", "init", "-q"], cwd=p, check=True)
+            subprocess.run(["git", "config", "user.email", "t@t.local"], cwd=p, check=True)
+            subprocess.run(["git", "config", "user.name", "Test"], cwd=p, check=True)
+            app = p / "app.py"
+            app.write_text("x = 1\n", encoding="utf-8")
+            subprocess.run(["git", "add", "app.py"], cwd=p, check=True)
+            subprocess.run(["git", "commit", "-q", "-m", "init"], cwd=p, check=True)
+
+            app.write_text("def quebrado(:\n", encoding="utf-8")
+            res = guardiao.validar_projeto_pos_edicao(p, auto_rollback=True)
+            self.assertFalse(res["ok"])
+            self.assertEqual(res["rolled_back"], ["app.py"])
+            self.assertEqual(app.read_text(encoding="utf-8"), "x = 1\n")
 
 
 if __name__ == "__main__":
