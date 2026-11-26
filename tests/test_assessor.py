@@ -3,6 +3,7 @@
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -54,7 +55,7 @@ class TestSeletor(unittest.TestCase):
 
         # Alta complexidade eleva tier (garante saldo para o teste)
         with patch.object(seletor, "restante", return_value=800):
-            s2 = seletor.escolher("local", 5, "baixo")
+            s2 = seletor.escolher("local", 5, "baixo", verificar_saude=False)
             self.assertEqual(s2.tier, "claude")
             self.assertEqual(s2.decisao, "elevado")
 
@@ -188,6 +189,167 @@ class TestSandbox(unittest.TestCase):
         finally:
             sandbox.descartar(sb)
 
+    def test_escolher_revisor_multi_ia(self):
+        self.assertEqual(sandbox.escolher_revisor_multi_ia("claude-3-7-sonnet"), "gpt")
+        self.assertEqual(sandbox.escolher_revisor_multi_ia("gpt-4o"), "claude")
+        self.assertEqual(sandbox.escolher_revisor_multi_ia("gemini-2.5-flash"), "claude")
+        self.assertEqual(sandbox.escolher_revisor_multi_ia(""), "gpt")
+
+    def test_worktree_fallback_nao_git(self):
+        wt = sandbox.criar_worktree(self.tmp_dir)
+        self.assertTrue(wt.is_dir())
+        (wt / "teste.py").write_text("x = 42\n", encoding="utf-8")
+        diff = sandbox.extrair_diff(self.tmp_dir, wt)
+        self.assertIn("x = 42", diff)
+        sandbox.remover_worktree(self.tmp_dir, wt)
+        self.assertFalse(wt.exists())
+
+    def test_worktree_git_real_e_revisao(self):
+        git_dir = Path(tempfile.mkdtemp(prefix="test-git-proj-"))
+        try:
+            subprocess.run(["git", "init"], cwd=git_dir, capture_output=True, check=True)
+            subprocess.run(["git", "config", "user.email", "test@connect.test"], cwd=git_dir, capture_output=True, check=True)
+            subprocess.run(["git", "config", "user.name", "Tester"], cwd=git_dir, capture_output=True, check=True)
+            (git_dir / "main.py").write_text("def run():\n    return 1\n", encoding="utf-8")
+            subprocess.run(["git", "add", "."], cwd=git_dir, capture_output=True, check=True)
+            subprocess.run(["git", "commit", "-m", "init"], cwd=git_dir, capture_output=True, check=True)
+
+            wt = sandbox.criar_worktree(git_dir)
+            self.assertTrue(wt.is_dir())
+            (wt / "main.py").write_text("def run():\n    return 2\n", encoding="utf-8")
+            (wt / "novo_modulo.py").write_text("VALOR = 100\n", encoding="utf-8")
+
+            diff = sandbox.extrair_diff(git_dir, wt)
+            self.assertIn("return 2", diff)
+            self.assertIn("VALOR = 100", diff)
+
+            from unittest.mock import patch
+            fake_res = provedores.ResultadoLLM(
+                sucesso=True,
+                texto="APROVADO: alterações limpas sem bugs.",
+                provedor="gpt",
+                modelo="gpt-4o",
+            )
+            with patch("assessor.provedores.chamar_cli_oauth", return_value=fake_res), \
+                 patch("assessor.provedores.detectar_cli_oauth", return_value=(True, True, "ok")):
+                rev = sandbox.revisar_diff_paralelo(git_dir, wt, revisor_provedor="gpt")
+                self.assertTrue(rev["aprovado"])
+                self.assertTrue(rev["testes"]["ok"])
+                self.assertTrue(rev["revisao"]["ok"])
+
+            app_res = sandbox.aplicar_worktree(wt, git_dir, "teste-wt-01")
+            self.assertEqual(len(app_res["aplicados"]), 2)
+            self.assertEqual((git_dir / "novo_modulo.py").read_text(), "VALOR = 100\n")
+
+            sandbox.remover_worktree(git_dir, wt)
+            self.assertFalse(wt.exists())
+        finally:
+            shutil.rmtree(git_dir, ignore_errors=True)
+
+    def test_revisar_diff_paralelo_bloqueio(self):
+        from unittest.mock import patch
+        fake_res = provedores.ResultadoLLM(
+            sucesso=True,
+            texto="BLOQUEIO: detectado segredo exposto e vulnerabilidade crítica.",
+            provedor="claude",
+            modelo="claude-3-5",
+        )
+        with patch("assessor.provedores.chamar_cli_oauth", return_value=fake_res), \
+             patch("assessor.provedores.detectar_cli_oauth", return_value=(True, True, "ok")):
+            rev = sandbox.revisar_diff_paralelo(self.tmp_dir, self.tmp_dir, revisor_provedor="claude")
+            # Sem diff retorna aprovado
+            self.assertTrue(rev["aprovado"])
+
+        # Com diff e resposta de bloqueio
+        wt = sandbox.criar_worktree(self.tmp_dir)
+        try:
+            (wt / "segredo.py").write_text("API_KEY = 'sk-12345'\n", encoding="utf-8")
+            with patch("assessor.provedores.chamar_cli_oauth", return_value=fake_res), \
+                 patch("assessor.provedores.detectar_cli_oauth", return_value=(True, True, "ok")):
+                rev = sandbox.revisar_diff_paralelo(self.tmp_dir, wt, revisor_provedor="claude")
+                self.assertFalse(rev["aprovado"])
+                self.assertFalse(rev["revisao"]["ok"])
+        finally:
+            sandbox.remover_worktree(self.tmp_dir, wt)
+
+    def test_executar_em_worktree_ciclo(self):
+        from unittest.mock import patch
+        fake_res = provedores.ResultadoLLM(
+            sucesso=True,
+            texto="APROVADO: código conciso e correto.",
+            provedor="gpt",
+            modelo="gpt-4o",
+        )
+        def acao(wt_path):
+            (wt_path / "app.py").write_text("print('alterado via worktree')\n", encoding="utf-8")
+            return "acao_ok"
+
+        with patch("assessor.provedores.chamar_cli_oauth", return_value=fake_res), \
+             patch("assessor.provedores.detectar_cli_oauth", return_value=(True, True, "ok")):
+            res = sandbox.executar_em_worktree(self.tmp_dir, acao, revisor_provedor="gpt")
+            self.assertTrue(res["ok"])
+            self.assertEqual(res["acao"], "acao_ok")
+            self.assertEqual((self.tmp_dir / "app.py").read_text(), "print('alterado via worktree')\n")
+
+    def test_worktree_preserva_edicao_local_nao_commitada(self):
+        git_dir = Path(tempfile.mkdtemp(prefix="test-git-dirty-"))
+        try:
+            subprocess.run(["git", "init"], cwd=git_dir, capture_output=True, check=True)
+            subprocess.run(["git", "config", "user.email", "test@connect.test"], cwd=git_dir, capture_output=True, check=True)
+            subprocess.run(["git", "config", "user.name", "Tester"], cwd=git_dir, capture_output=True, check=True)
+            (git_dir / "base.py").write_text("V = 1\n", encoding="utf-8")
+            subprocess.run(["git", "add", "."], cwd=git_dir, capture_output=True, check=True)
+            subprocess.run(["git", "commit", "-m", "init"], cwd=git_dir, capture_output=True, check=True)
+
+            # Edição local não commitada no projeto principal
+            (git_dir / "base.py").write_text("V = 999  # edicao local\n", encoding="utf-8")
+
+            wt = sandbox.criar_worktree(git_dir)
+            try:
+                (wt / "feature.py").write_text("OK = True\n", encoding="utf-8")
+                alterados = dict(sandbox.arquivos_alterados_worktree(wt, git_dir))
+                self.assertIn("feature.py", alterados)
+                self.assertNotIn("base.py", alterados)
+
+                app_res = sandbox.aplicar_worktree(wt, git_dir, "teste-dirty-01")
+                self.assertEqual(len(app_res["aplicados"]), 1)
+                self.assertEqual((git_dir / "feature.py").read_text(), "OK = True\n")
+                self.assertEqual((git_dir / "base.py").read_text(), "V = 999  # edicao local\n")
+            finally:
+                sandbox.remover_worktree(git_dir, wt)
+        finally:
+            shutil.rmtree(git_dir, ignore_errors=True)
+
+    def test_revisar_diff_bloqueia_segredo_deterministico(self):
+        wt = sandbox.criar_worktree(self.tmp_dir)
+        try:
+            (wt / "vazamento.py").write_text("OPENAI_KEY = 'sk-abcdef123456789012345678'\n", encoding="utf-8")
+            with patch("assessor.provedores.chamar_cli_oauth") as mock_cli:
+                rev = sandbox.revisar_diff_paralelo(self.tmp_dir, wt, revisor_provedor="gpt")
+                self.assertFalse(rev["aprovado"])
+                self.assertFalse(rev["revisao"]["ok"])
+                self.assertEqual(rev["revisao"]["revisor"], "guardiao")
+                mock_cli.assert_not_called()
+        finally:
+            sandbox.remover_worktree(self.tmp_dir, wt)
+
+    def test_deve_usar_worktree_e_resumo(self):
+        self.assertTrue(sandbox.deve_usar_worktree(self.tmp_dir, "executar", "construir"))
+        self.assertTrue(sandbox.deve_usar_worktree(self.tmp_dir, "work", "alteracao_simples"))
+        self.assertFalse(sandbox.deve_usar_worktree(self.tmp_dir, "planejar", "planejamento"))
+        self.assertFalse(sandbox.deve_usar_worktree(self.tmp_dir, "orientar", "consulta"))
+
+        badge_ok = sandbox.resumo_revisao_worktree(
+            {"aprovado": True, "revisor": "gpt", "diff_bytes": 40, "arquivos_alterados": ["a.py"]},
+            {"aplicados": [("a.py", "novo")]},
+        )
+        self.assertIn("aprovado(s)", badge_ok)
+
+        badge_blk = sandbox.resumo_revisao_worktree(
+            {"aprovado": False, "revisor": "claude", "diff_bytes": 40, "testes": {"ok": True}, "revisao": {"ok": False}}
+        )
+        self.assertIn("bloqueou merge", badge_blk)
+
 
 class TestRetomador(unittest.TestCase):
     def test_retomada_timeout(self):
@@ -223,7 +385,12 @@ class TestProvedoresMultiLLM(unittest.TestCase):
         self.assertIn("local", ordem)
 
     def test_cooldown(self):
-        motor = provedores.MotorMultiLLM()
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as tmp:  # isolado: nunca toca o circuit breaker de produção
+            self._cooldown(provedores.MotorMultiLLM(Path(tmp) / "cb.json"))
+
+    def _cooldown(self, motor):
         self.assertFalse(motor.em_cooldown("claude"))
         motor.definir_cooldown("claude", 30.0)
         self.assertTrue(motor.em_cooldown("claude"))

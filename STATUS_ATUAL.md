@@ -43,3 +43,18 @@
 - `Assessor-Programacao/tests/test_assessor.py`
 - `/srv/antigravity-telegram-bot/bot.py`
 - `/srv/antigravity-telegram-bot/router.py`
+
+
+## Fatia 1 — Núcleo Único + Roteamento Real (2026-11-26)
+- Concluído: Seletor→modelo real + circuit breaker persistente compartilhado (Studio/Bot) validado.
+- Corrigido: testes isolados do breaker de produção (antes poluíam `circuit_breaker.json`). 30/30 OK; Studio 8/8 OK.
+
+## Fatia 2 — Sandbox Worktree + Revisão Multi-IA (2026-11-26)
+- Concluído: `arquivos_alterados_worktree` (preserva edições locais), bloqueio 0-token de segredos no diff e ciclo completo integrado no Assessor Studio e Bot Telegram.
+- Validado: 38/38 testes no Assessor + 9/9 testes no Studio (47/47 OK).
+- Falta: Fatia 3 (Streaming Real + Jobs Persistentes).
+- Arquivos: `assessor/sandbox.py`, `tests/test_assessor.py`, `Assessor-Studio/app/main.py`, `Assessor-Studio/tests/test_studio.py`, `/srv/antigravity-telegram-bot/bot.py`
+
+## Fatia 6 (mcp_hub conectado)
+- Concluído: `mcp_hub` no Studio (`/api/mcp/tools`, `/api/mcp/call`, autenticado) e Bot (`/mcp`); 45 + 10 testes OK; commit local consolidado.
+- Falta: reiniciar bot/studio e smoke test em produção.

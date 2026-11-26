@@ -25,6 +25,29 @@ def _con() -> sqlite3.Connection:
         "CREATE TABLE IF NOT EXISTS decisoes_executivas (id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL NOT NULL, "
         "projeto TEXT NOT NULL DEFAULT '', titulo TEXT NOT NULL, resumo TEXT NOT NULL, impacto TEXT NOT NULL DEFAULT 'alto')"
     )
+    # Índice FTS5 para busca rápida ranqueada (BM25) em notas
+    c.execute(
+        "CREATE VIRTUAL TABLE IF NOT EXISTS notas_fts USING fts5("
+        "texto, projeto, tipo, content='notas', content_rowid='id')"
+    )
+    c.execute(
+        "CREATE TRIGGER IF NOT EXISTS notas_ai AFTER INSERT ON notas BEGIN "
+        "INSERT INTO notas_fts(rowid, texto, projeto, tipo) VALUES (new.id, new.texto, new.projeto, new.tipo); END;"
+    )
+    c.execute(
+        "CREATE TRIGGER IF NOT EXISTS notas_ad AFTER DELETE ON notas BEGIN "
+        "INSERT INTO notas_fts(notas_fts, rowid, texto, projeto, tipo) VALUES('delete', old.id, old.texto, old.projeto, old.tipo); END;"
+    )
+    c.execute(
+        "CREATE TRIGGER IF NOT EXISTS notas_au AFTER UPDATE ON notas BEGIN "
+        "INSERT INTO notas_fts(notas_fts, rowid, texto, projeto, tipo) VALUES('delete', old.id, old.texto, old.projeto, old.tipo); "
+        "INSERT INTO notas_fts(rowid, texto, projeto, tipo) VALUES (new.id, new.texto, new.projeto, new.tipo); END;"
+    )
+    # Sincroniza notas antigas se o índice FTS5 estiver vazio
+    cnt_n = c.execute("SELECT COUNT(*) FROM notas").fetchone()[0]
+    cnt_f = c.execute("SELECT COUNT(*) FROM notas_fts").fetchone()[0]
+    if cnt_n > 0 and cnt_f == 0:
+        c.execute("INSERT INTO notas_fts(notas_fts) VALUES('rebuild')")
     return c
 
 
@@ -46,11 +69,53 @@ def recentes(n: int = 8, projeto: str | None = None, tipo: str | None = None) ->
         return [dict(zip(("id", "ts", "projeto", "tipo", "texto"), r)) for r in c.execute(sql, args)]
 
 
-def buscar(termo: str, n: int = 8) -> list[dict]:
+def buscar(termo: str, n: int = 8, projeto: str | None = None) -> list[dict]:
+    """Busca ranqueada via SQLite FTS5 (BM25) com fallback automático para LIKE."""
+    termo_limpo = (termo or "").strip()
+    if not termo_limpo:
+        return recentes(n=n, projeto=projeto)
+    tokens = ["".join(ch for ch in w if ch.isalnum() or ch in "_-") for w in termo_limpo.split()]
+    tokens = [t for t in tokens if len(t) >= 2]
     with _con() as c:
-        rows = c.execute("SELECT id, ts, projeto, tipo, texto FROM notas WHERE texto LIKE ? ORDER BY id DESC LIMIT ?",
-                         (f"%{termo}%", n))
+        if tokens:
+            fts_q = " OR ".join(f'"{t}"*' for t in tokens[:8])
+            try:
+                sql = (
+                    "SELECT n.id, n.ts, n.projeto, n.tipo, n.texto "
+                    "FROM notas_fts f JOIN notas n ON n.id = f.rowid "
+                    "WHERE notas_fts MATCH ?"
+                )
+                args: list = [fts_q]
+                if projeto:
+                    sql += " AND n.projeto = ?"
+                    args.append(projeto)
+                sql += " ORDER BY bm25(notas_fts), n.id DESC LIMIT ?"
+                args.append(n)
+                rows = c.execute(sql, args).fetchall()
+                if rows:
+                    return [dict(zip(("id", "ts", "projeto", "tipo", "texto"), r)) for r in rows]
+            except sqlite3.OperationalError:
+                pass
+        sql = "SELECT id, ts, projeto, tipo, texto FROM notas WHERE texto LIKE ?"
+        args_like: list = [f"%{termo_limpo}%"]
+        if projeto:
+            sql += " AND projeto = ?"
+            args_like.append(projeto)
+        sql += " ORDER BY id DESC LIMIT ?"
+        args_like.append(n)
+        rows = c.execute(sql, args_like).fetchall()
         return [dict(zip(("id", "ts", "projeto", "tipo", "texto"), r)) for r in rows]
+
+
+def buscar_semantica(termo: str, projeto: str | None = None, n: int = 6) -> dict:
+    """Busca híbrida unificada em notas (FTS5) e decisões executivas."""
+    notas = buscar(termo, n=n, projeto=projeto)
+    termo_low = (termo or "").strip().lower()
+    decisoes = [
+        d for d in obter_decisoes_projeto(projeto or "", limite=20)
+        if not termo_low or termo_low in (d["titulo"] + " " + d["resumo"]).lower()
+    ][:n]
+    return {"notas": notas, "decisoes": decisoes}
 
 
 def registrar_execucao(

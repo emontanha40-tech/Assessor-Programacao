@@ -1,4 +1,6 @@
-"""AI Selector (portado do dev-manager): escolhe a camada de IA pelo menor custo que dá conta, com orçamento diário."""
+"""AI Selector (portado do dev-manager): escolhe a camada de IA pelo menor custo que dá conta,
+com orçamento diário, telemetria histórica e integração ao circuit breaker persistente.
+"""
 
 from __future__ import annotations
 
@@ -10,7 +12,7 @@ from pathlib import Path
 
 DADOS = Path(__file__).resolve().parent.parent / "dados"
 LEDGER = DADOS / "custos.json"
-ORCAMENTO_DIA = int(os.getenv("ASSESSOR_ORCAMENTO_DIA", "800"))  # centavos hipotéticos (unidade de controle)
+ORCAMENTO_DIA = int(os.getenv("ASSESSOR_ORCAMENTO_DIA", "10000"))  # unidades de controle diárias (ajustado para uso intenso)
 
 TOOLS = {
     "local": {"complexity": 2, "rate": 0, "local": True},
@@ -20,14 +22,22 @@ TOOLS = {
 }
 ORDEM = ["local", "flash", "neon", "claude"]
 
+_FALLBACK_SAUDE: dict[str, tuple[str, ...]] = {
+    "claude": ("neon", "flash"),
+    "neon": ("flash", "claude"),
+    "flash": ("neon", "claude", "local"),
+    "local": ("flash", "neon"),
+}
+
 
 @dataclass
 class Selecao:
     tier: str | None
     estimativa: int
-    decisao: str  # selecionado | elevado | rebaixado | bloqueado
+    decisao: str  # selecionado | elevado | rebaixado | fallback_saude | bloqueado
     motivo: str
     restante: int
+    modelo: str = ""
 
 
 def _hoje() -> str:
@@ -64,6 +74,17 @@ def registrar(tier: str | None, estimativa: int) -> None:
     LEDGER.write_text(json.dumps(data, indent=2), encoding="utf-8")
 
 
+def resolver_modelo(tier: str | None) -> str:
+    """Resolve a camada abstrata do Seletor para o modelo concreto configurado no Motor Multi-LLM."""
+    if not tier:
+        return ""
+    try:
+        from . import provedores
+        return provedores.tier_to_model(tier)
+    except Exception:
+        return tier
+
+
 def _ajustar_por_historico(tier: str, intent: str | None) -> tuple[str, str | None]:
     if not intent:
         return tier, None
@@ -83,15 +104,40 @@ def _ajustar_por_historico(tier: str, intent: str | None) -> tuple[str, str | No
     return tier, None
 
 
-def escolher(tier_pedido: str | None, complexidade: int, risco: str = "baixo", intent: str | None = None) -> Selecao:
-    """Valida o tier sugerido pelo roteador contra capacidade, risco, telemetria e orçamento."""
+def _ajustar_por_saude(tier: str, alto_risco: bool, rest: int, complexidade: int) -> tuple[str, str | None]:
+    """Desvia automaticamente de camadas cujo circuit breaker persistente está aberto."""
+    try:
+        from . import provedores
+        if provedores.motor_llm.tier_disponivel(tier):
+            return tier, None
+        for cand in _FALLBACK_SAUDE.get(tier, ()):
+            if alto_risco and TOOLS[cand]["local"]:
+                continue
+            if not provedores.motor_llm.tier_disponivel(cand):
+                continue
+            est_cand = TOOLS[cand]["rate"] * complexidade
+            if est_cand <= rest or TOOLS[cand]["local"]:
+                return cand, f"circuit breaker ativo em {tier} → {cand}"
+    except Exception:
+        return tier, None
+    return tier, None
+
+
+def escolher(
+    tier_pedido: str | None,
+    complexidade: int,
+    risco: str = "baixo",
+    intent: str | None = None,
+    verificar_saude: bool = True,
+) -> Selecao:
+    """Valida o tier sugerido pelo roteador contra capacidade, risco, telemetria, orçamento e circuit breaker."""
     rest = restante()
     if tier_pedido is None:
-        return Selecao(None, 0, "selecionado", "mantém modelo ativo", rest)
+        return Selecao(None, 0, "selecionado", "mantém modelo ativo", rest, modelo="")
 
     alto = risco in ("alto", "critico")
     minimo = next(t for t in ORDEM if TOOLS[t]["complexity"] >= complexidade and not (alto and TOOLS[t]["local"]))
-    tier = tier_pedido
+    tier = tier_pedido if tier_pedido in TOOLS else minimo
     motivo = "conforme roteador"
     decisao = "selecionado"
     if ORDEM.index(tier) < ORDEM.index(minimo):
@@ -106,9 +152,25 @@ def escolher(tier_pedido: str | None, complexidade: int, risco: str = "baixo", i
         tier = ORDEM[ORDEM.index(tier) - 1]
         est = TOOLS[tier]["rate"] * complexidade
         decisao, motivo = "rebaixado", "orçamento do dia curto: camada mais barata"
+
+    if verificar_saude:
+        tier_saude, motivo_saude = _ajustar_por_saude(tier, alto, rest, complexidade)
+        if motivo_saude:
+            tier = tier_saude
+            est = TOOLS[tier]["rate"] * complexidade
+            decisao = "fallback_saude"
+            motivo = motivo_saude
+
     if est > rest and not TOOLS[tier]["local"]:
-        return Selecao(tier, est, "bloqueado", f"orçamento do dia esgotado (restam {rest} de {ORCAMENTO_DIA})", rest)
-    return Selecao(tier, est, decisao, motivo, rest)
+        return Selecao(
+            tier,
+            est,
+            "bloqueado",
+            f"orçamento do dia esgotado (restam {rest} de {ORCAMENTO_DIA})",
+            rest,
+            modelo=resolver_modelo(tier),
+        )
+    return Selecao(tier, est, decisao, motivo, rest, modelo=resolver_modelo(tier))
 
 
 def resumo() -> str:
