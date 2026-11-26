@@ -78,6 +78,15 @@ class TestMentalista(unittest.TestCase):
         busc = mentalista.buscar("orquestrador de missões")
         self.assertTrue(any(n["id"] == nid for n in busc))
 
+    def test_memoria_executiva(self):
+        did = mentalista.registrar_decisao("ProjetoAlpha", "Adotar PostgreSQL", "Decisão de migrar SQLite para PostgreSQL no Cuidar")
+        self.assertGreater(did, 0)
+        decs = mentalista.obter_decisoes_projeto("ProjetoAlpha")
+        self.assertTrue(any(d["id"] == did for d in decs))
+        txt = mentalista.consolidar_memoria_executiva("ProjetoAlpha")
+        self.assertIn("Adotar PostgreSQL", txt)
+        self.assertIn("MEMÓRIA EXECUTIVA DE LONGO PRAZO", txt)
+
 
 class TestProjetos(unittest.TestCase):
     def test_listar_e_resolver(self):

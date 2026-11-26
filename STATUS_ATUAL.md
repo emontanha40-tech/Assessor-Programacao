@@ -27,6 +27,7 @@
 - **Regras de Engenheiro Sênior embutidas no Assessor (2026-11-26):** fonte única `assessor/regras.py` → `docs/REGRAS_ENGENHEIRO_SENIOR.md`, `CLAUDE.md`, `GEMINI.md`, `AGENTS.md`; usada pelo bot Telegram e pelo Assessor-Studio. Testes em `tests/test_regras.py`.
 - **Conector Antigravity CLI (`agy`) em `assessor/provedores.py` (2026-11-26):** adicionadas `detectar_antigravity_cli` e `chamar_antigravity_cli` (com suporte a `--mode plan` e `cwd`) consumidas pelo Assessor Studio.
 - **Classificação de Autonomia Total no Arquiteto (`assessor/arquiteto.py`):** suporte nativo a comandos de planejamento (`/plan`, modo planejamento), verbos imperativos (`execute`, `criação`) e suporte a ciclo completo (planejar, orientar e construir) sem controles manuais.
+- **Memória Executiva de Longo Prazo (`assessor/mentalista.py`):** tabela `decisoes_executivas`, funções `registrar_decisao`, `obter_decisoes_projeto` e `consolidar_memoria_executiva` integradas ao contexto do Assessor Studio.
 
 ## 2. O que falta fazer
 - Monitorar o consumo de cota e validar `/status_ia` no Telegram em uso real.

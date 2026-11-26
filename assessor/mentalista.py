@@ -21,6 +21,10 @@ def _con() -> sqlite3.Connection:
         "intent TEXT NOT NULL, tier TEXT NOT NULL, modelo TEXT NOT NULL, sucesso INTEGER NOT NULL, "
         "tentativas INTEGER NOT NULL DEFAULT 1, latencia_s REAL NOT NULL DEFAULT 0.0)"
     )
+    c.execute(
+        "CREATE TABLE IF NOT EXISTS decisoes_executivas (id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL NOT NULL, "
+        "projeto TEXT NOT NULL DEFAULT '', titulo TEXT NOT NULL, resumo TEXT NOT NULL, impacto TEXT NOT NULL DEFAULT 'alto')"
+    )
     return c
 
 
@@ -87,3 +91,35 @@ def taxa_acerto(intent: str | None = None, limite_dias: int = 30) -> dict[str, d
             "latencia_media": round(float(lat or 0.0), 2),
         }
     return out
+
+
+def registrar_decisao(projeto: str, titulo: str, resumo: str, impacto: str = "alto") -> int:
+    """Registra uma decisão técnica ou arquitetural de longo prazo."""
+    with _con() as c:
+        cur = c.execute(
+            "INSERT INTO decisoes_executivas (ts, projeto, titulo, resumo, impacto) VALUES (?,?,?,?,?)",
+            (time.time(), (projeto or "").strip(), titulo.strip()[:200], resumo.strip()[:2500], impacto.strip()[:50]),
+        )
+        return int(cur.lastrowid)
+
+
+def obter_decisoes_projeto(projeto: str, limite: int = 6) -> list[dict]:
+    """Retorna as decisões mais recentes de um projeto."""
+    proj = (projeto or "").strip()
+    with _con() as c:
+        cur = c.execute(
+            "SELECT id, ts, projeto, titulo, resumo, impacto FROM decisoes_executivas "
+            "WHERE projeto = ? OR projeto = '' ORDER BY id DESC LIMIT ?",
+            (proj, limite),
+        )
+        return [dict(zip(("id", "ts", "projeto", "titulo", "resumo", "impacto"), r)) for r in cur.fetchall()]
+
+
+def consolidar_memoria_executiva(projeto: str) -> str:
+    """Retorna texto estruturado pronto para injeção no prompt do Programador Sênior."""
+    decisoes = obter_decisoes_projeto(projeto, limite=6)
+    if not decisoes:
+        return ""
+    linhas = [f"• [{time.strftime('%Y-%m-%d', time.gmtime(d['ts']))}] **{d['titulo']}:** {d['resumo']}" for d in decisoes]
+    return "[MEMÓRIA EXECUTIVA DE LONGO PRAZO — DECISÕES HISTÓRICAS DO PROJETO]\n" + "\n".join(linhas)
+
