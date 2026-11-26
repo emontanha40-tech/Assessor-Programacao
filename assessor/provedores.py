@@ -315,7 +315,7 @@ def detectar_cli_oauth(provedor: str) -> tuple[bool, bool, str]:
     return True, False, f"{spec['nome']} instalado — aguardando login OAuth"
 
 
-def chamar_cli_oauth(provedor: str, prompt: str, timeout: int = 180) -> ResultadoLLM:
+def chamar_cli_oauth(provedor: str, prompt: str, timeout: int = 180, cwd: Optional[str | Path] = None) -> ResultadoLLM:
     """Executa prompt em modo não-interativo no CLI OAuth oficial do provedor."""
     spec = CLI_OAUTH_SPEC.get(provedor)
     if not spec:
@@ -328,16 +328,23 @@ def chamar_cli_oauth(provedor: str, prompt: str, timeout: int = 180) -> Resultad
     if provedor == "claude":
         # Remove a chave de API direta para forçar o uso da assinatura Pro via login OAuth do claude.ai
         env_exec.pop("ANTHROPIC_API_KEY", None)
-        cmd = [binario, "-p", prompt]
+        cmd = [binario, "--dangerously-skip-permissions", "-p", prompt]
     elif provedor == "gpt":
-        cmd = [binario, "exec", "--skip-git-repo-check", prompt]
+        cmd = [binario, "exec", "--dangerously-bypass-approvals-and-sandbox", "--skip-git-repo-check", prompt]
     else:
         env_exec["GEMINI_CLI_TRUST_WORKSPACE"] = "true"
-        cmd = [binario, "--skip-trust", "-p", prompt]
+        cmd = [binario, "--yolo", "-p", prompt]
 
     t0 = time.time()
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, env=env_exec)
+        proc = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            env=env_exec,
+            cwd=str(cwd) if cwd else None,
+        )
         dt = round(time.time() - t0, 2)
         saida = (proc.stdout or "").strip()
         erro = (proc.stderr or "").strip()
