@@ -6,7 +6,7 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
-from . import mentalista
+from . import finops, mentalista
 
 WORKSPACE_ROOT = Path("/home/ubuntu/workspaces/Projetos")
 ALLOWED_SERVICES = {
@@ -23,7 +23,12 @@ def listar_ferramentas() -> list[dict[str, str]]:
         {"nome": "systemd_status", "descricao": "Verifica estado ativo e últimas linhas de log de serviços permitidos."},
         {"nome": "memoria_buscar", "descricao": "Busca ranqueada FTS5 em notas e decisões executivas do Mentalista."},
         {"nome": "memoria_anotar", "descricao": "Registra nota técnica ou decisão no Mentalista."},
+        {"nome": "finops_relatorio", "descricao": "Agente FinOps: custo por tier/modelo e alertas de dependência do Claude."},
     ]
+
+
+def _tool_finops_relatorio(params: dict[str, Any]) -> dict[str, Any]:
+    return finops.relatorio()
 
 
 def _tool_git_status(params: dict[str, Any]) -> dict[str, Any]:
@@ -76,6 +81,7 @@ _REGISTRY = {
     "systemd_status": _tool_systemd_status,
     "memoria_buscar": _tool_memoria_buscar,
     "memoria_anotar": _tool_memoria_anotar,
+    "finops_relatorio": _tool_finops_relatorio,
 }
 
 

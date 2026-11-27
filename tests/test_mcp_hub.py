@@ -7,7 +7,7 @@ from assessor import mcp_hub
 class TestMcpHub(unittest.TestCase):
     def test_listar(self):
         nomes = {t["nome"] for t in mcp_hub.listar_ferramentas()}
-        self.assertEqual(nomes, {"git_status", "systemd_status", "memoria_buscar", "memoria_anotar"})
+        self.assertEqual(nomes, {"git_status", "systemd_status", "memoria_buscar", "memoria_anotar", "finops_relatorio"})
 
     def test_desconhecida(self):
         self.assertFalse(mcp_hub.executar_ferramenta("rm_rf")["ok"])

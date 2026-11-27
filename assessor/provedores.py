@@ -27,6 +27,7 @@ logger = logging.getLogger("assessor.provedores")
 DADOS_DIR = Path(__file__).resolve().parent.parent / "dados"
 CIRCUIT_BREAKER_FILE = DADOS_DIR / "circuit_breaker.json"
 
+OLLAMA_NUM_CTX = int(os.getenv("OLLAMA_NUM_CTX", "4096"))
 OLLAMA_DEFAULT_MODEL = os.getenv("OLLAMA_DEFAULT_MODEL", "ollama/qwen3.5:2b").strip()
 GPT_VAULT_MODEL = os.getenv("GPT_VAULT_MODEL", "gpt-oss-120b-medium").strip()
 
@@ -454,6 +455,16 @@ def chamar_ollama_local(
             tag = match or installed[0]
             mod_full = f"ollama/{tag}"
 
+        # Evita estouro de contexto (HTTP 400): ~1.5 chars/token (pior caso), reserva p/ resposta
+        orcamento = max(800, int((OLLAMA_NUM_CTX - 700) * 1.5))
+        if len(prompt) > orcamento:
+            metade = orcamento // 2
+            prompt = prompt[:metade] + "\n[...truncado...]\n" + prompt[-metade:]
+        if system_prompt and len(system_prompt) > orcamento // 3:
+            system_prompt = system_prompt[: orcamento // 3]
+        if history:
+            history = history[-4:]
+
         messages: list[dict[str, str]] = []
         if system_prompt:
             messages.append({"role": "system", "content": system_prompt})
@@ -466,7 +477,7 @@ def chamar_ollama_local(
             "messages": messages,
             "stream": False,
             "think": False,
-            "options": {"temperature": 0.3, "num_ctx": 2048, "num_predict": 512},
+            "options": {"temperature": 0.3, "num_ctx": OLLAMA_NUM_CTX, "num_predict": 512},
         }
         status, text = _http_request("POST", f"{base}/api/chat", json_body=payload, timeout=float(timeout))
         dt = round(time.time() - t0, 2)
@@ -1065,7 +1076,22 @@ class MotorMultiLLM:
             self.registrar_falha(prov, res.erro_tipo, res.erro_detalhe)
         return ultimo
 
-    def executar_roteado(
+    def executar_roteado(self, prompt: str, *args: Any, **kw: Any) -> ResultadoLLM:
+        """Wrapper com cache semântico para chamadas sem estado (sem cwd/agy_mode/conversa)."""
+        from . import cache_semantico as _cs
+
+        usa = not (kw.get("cwd") or kw.get("agy_mode") or kw.get("conversation_id")) and not args
+        if usa and os.getenv("CACHE_SEMANTICO", "1") != "0":
+            hit = _cs.buscar(prompt)
+            if hit:
+                return ResultadoLLM(True, hit["texto"], "cache", hit.get("modelo", ""), camada="cache",
+                                    tentativas=[{"via": "cache", "ok": True, "sim": hit["similaridade"]}])
+        res = self._executar_roteado_impl(prompt, *args, **kw)
+        if usa and res.sucesso and res.texto and res.provedor != "cache":
+            _cs.guardar(prompt, res.texto, res.modelo)
+        return res
+
+    def _executar_roteado_impl(
         self,
         prompt: str,
         tier: Optional[str] = None,

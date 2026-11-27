@@ -50,7 +50,7 @@ class TestGuardiao(unittest.TestCase):
 class TestSeletor(unittest.TestCase):
     def test_escolher_tier(self):
         # Baixa complexidade
-        s1 = seletor.escolher("local", 2, "baixo")
+        s1 = seletor.escolher("local", 2, "baixo", verificar_saude=False)
         self.assertEqual(s1.tier, "local")
 
         # Alta complexidade eleva tier (garante saldo para o teste)
